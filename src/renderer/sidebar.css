@@ -1,115 +1,285 @@
-/*
- * The left panel, top to bottom: New session and Find; the open sessions (always in sight,
- * open-sessions.css); the clients (they scroll, client-list.css); then the links at the bottom.
- */
-
 .sidebar {
+  --panel: #191b21;
+  --card: #23262e;
+  --hover: #282c35;
+  --line: #31343e;
+  --accent: #9bb5ff;
+  --muted: #aab1c1;
+  --working: #68d9ae;
+  --rail-pad: 14px;
+  --head-height: 41px;
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
   background: var(--panel);
   border-right: 1px solid var(--line);
+  user-select: none;
+  container-type: inline-size;
 }
 
-.sidebar-top {
-  padding: 44px 12px 12px;
-  border-bottom: 1px solid var(--line);
+.sidebar button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
-
-.new-button {
-  width: 100%;
-  padding: 8px;
-}
-
-.sidebar-search {
-  width: 100%;
-  margin-top: 8px;
-  padding: 5px 8px;
-}
-
-.panel-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 8px 16px;
-}
-
-.panel-empty {
-  margin: 2px 6px 8px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-/* A zone's heading: what it lists, how many, and (for the open sessions) how many need you */
-
-.zone-head {
+.sidebar .nav-icon { flex: none; display: block; }
+.sidebar .icon-chevron { transition: transform 150ms ease; }
+.sidebar [aria-expanded='true'] > .icon-chevron { transform: rotate(90deg); }
+.sidebar-top { padding: 42px var(--rail-pad) 12px; position: relative; }
+.sidebar-top button, .sidebar-profile, .sidebar-find, .sidebar-bottom button, .zone-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 34px;
-  padding: 0 6px;
 }
 
-.zone-head h2 {
-  margin: 0;
+.workspace-brand {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  -webkit-app-region: no-drag;
+  background: transparent;
+  border: none;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -.35px;
+  gap: 5px;
+  padding: 3px 7px;
+}
+.workspace-brand img { width: 22px; height: 22px; }
+
+/* Native selection and reported usage for the default account. */
+.sidebar-profile { gap: 6px; margin: 0 -4px; }
+.assistant-select { flex: 1; min-width: 0; position: relative; border-radius: 8px; }
+.assistant-identity {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 32px;
+  line-height: 17px;
+  padding: 3px 26px 3px 31px;
+}
+.assistant-identity > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-identity strong { font-weight: 600; }
+.assistant-identity small { font-size: 11.5px; color: var(--muted); line-height: 15px; }
+/* Keep the native macOS picker for keyboard and screen reader access. */
+.assistant-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.assistant-select:hover, .assistant-select:focus-within { background: var(--hover); }
+.assistant-select:has(select:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.assistant-select .provider-mark, .assistant-select .icon-swap {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  pointer-events: none;
+  z-index: 1;
+}
+.assistant-select .provider-mark { width: 13px; height: 13px; left: 8px; }
+.assistant-select .icon-swap { right: 7px; color: var(--muted); }
+.sidebar-profile button, .sidebar-bottom button, .sidebar .weekly-line {
+  background: none;
   font-size: 12px;
-  font-weight: 600;
+  gap: 6px;
   color: var(--muted);
-}
-
-.zone-count {
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.8;
-}
-
-.needs-jump {
-  margin-left: auto;
-  padding: 1px 10px;
-  border-radius: 999px;
-  border-color: rgba(240, 168, 64, 0.5);
-  background: rgba(240, 168, 64, 0.14);
-  color: var(--needs);
-  font-size: 12px;
-  font-weight: 600;
+  padding: 6px;
+  border: none;
   white-space: nowrap;
 }
-
-.needs-jump:hover:not(:disabled) {
-  background: var(--needs);
-  border-color: var(--needs);
-  color: #1c1405;
+.sidebar-profile button { color: #c4cad8; }
+.sidebar .weekly-line {
+  flex-wrap: wrap;
+  width: calc(100% + 8px);
+  margin: 0 -4px;
+  padding: 3px 6px 4px;
+  gap: 2px 10px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.weekly-line progress {
+  appearance: none;
+  height: 6px;
+  min-width: 0;
+  flex: 1;
+  mask: repeating-linear-gradient(90deg, black 0 4px, transparent 4px 6px);
+}
+.weekly-line progress::-webkit-progress-bar { background: #393e4c; }
+.weekly-line progress::-webkit-progress-value { background: var(--accent); }
+.weekly-line strong { color: var(--accent); font-weight: 600; }
+.weekly-line.high, .weekly-line.high strong { color: var(--needs); }
+.weekly-line.high progress::-webkit-progress-value { background: var(--needs); }
+.weekly-line .next-account {
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* The links at the bottom */
+/* Launch and search share a label column and a keyboard shortcut column. */
+.sidebar .new-button, .sidebar-find {
+  position: relative;
+  width: 100%;
+  height: 36px;
+  margin-top: 8px;
+  padding: 0 10px;
+  gap: 8px;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.sidebar .new-button {
+  color: #121e40;
+  background: linear-gradient(104deg, #a7caff, #a4b7ff 64%, #afbdff);
+  border: none;
+  font-weight: 640;
+  box-shadow: inset 0 1px #ffffff50;
+}
+.sidebar .new-button:hover:not(:disabled) { background: #bfd3ff; }
+.sidebar .new-button:focus-visible { outline-color: var(--accent-text); }
+.sidebar .new-button:active { filter: brightness(.93); }
+.launch-orbit { position: absolute; right: 31px; color: #fff; pointer-events: none; opacity: .86; }
+.new-button .icon-add path { stroke-width: 2; }
+.sidebar kbd {
+  margin-left: auto;
+  font: inherit;
+  line-height: 17px;
+  font-size: 11px;
+  font-weight: 520;
+  padding: 0 4px;
+  border-radius: 5px;
+  white-space: nowrap;
+  letter-spacing: .1px;
+  color: #b0b8cc;
+  background: #acbbdf0c;
+  box-shadow: inset 0 0 0 1px #b7c6eb26;
+}
+.new-button kbd { color: #293967; background: #fff3; box-shadow: inset 0 0 0 1px #1c337024; }
+.sidebar-find {
+  height: 34px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px #ffffff0f;
+  color: var(--muted);
+  cursor: text;
+}
+.sidebar-find:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.sidebar-find .sidebar-search {
+  position: absolute;
+  inset: 0;
+  padding: 0 46px 0 35px;
+  width: 100%;
+  outline: none;
+  border: none;
+  font-size: 12.5px;
+  background: transparent;
+}
+.sidebar-search::placeholder { color: #a2a9b9; }
+.sidebar-search::-webkit-search-cancel-button { display: none; }
+.sidebar-find button {
+  z-index: 1;
+  margin-left: auto;
+  padding: 4px;
+  margin-right: -4px;
+  color: var(--muted);
+  border: none;
+  background: transparent;
+}
 
-.sidebar-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 8px 12px 0;
+/* The two scroll regions keep their headings and the footer reachable. */
+.panel-scroll, .open-sessions {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #505563 transparent;
+  scroll-padding-top: var(--head-height);
   border-top: 1px solid var(--line);
 }
+.panel-scroll { flex: 1; padding: 0 8px 12px; }
+.panel-empty {
+  margin: 0 7px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.zone-head {
+  gap: 8px;
+  min-height: var(--head-height);
+  padding: 0 7px;
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 2;
+}
+.zone-head h2 { margin: 0; font-size: 14px; letter-spacing: -.22px; font-weight: 625; }
+.zone-count {
+  font-size: 11px;
+  font-weight: 550;
+  color: #c0c6d5;
+  background: #2b2e38;
+  padding: 0 5px;
+  min-width: 18px;
+  text-align: center;
+  line-height: 17px;
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.needs-jump {
+  margin-left: auto;
+  padding: 3px 8px;
+  border: none;
+  background: #f0a8401a;
+  color: #ffc479;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.needs-jump:hover:not(:disabled) { background: var(--needs); color: #1c1405; }
 
 .sidebar-bottom {
+  flex: none;
   display: flex;
   justify-content: space-between;
-  padding: 10px 12px;
-}
-
-.link-button.is-on {
-  font-weight: 600;
-}
-
-.folders-head {
   align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 8px 9px;
 }
+.sidebar-bottom button { height: 31px; font-weight: 500; }
+.sidebar-bottom button:hover, .sidebar-profile button:hover { color: var(--text); }
+.sidebar-bottom button[aria-current], .sidebar-bottom button[aria-expanded=true] { color: var(--accent); background: #92aaff14; }
+.sidebar-bottom .zone-count { font-size: 10px; padding: 0 3px; }
+.sidebar .folders-panel { flex: none; height: min(30vh, 330px); padding-inline: 10px; }
+.sidebar:has(.folders-panel) .open-sessions { max-height: min(25vh, calc(70vh - 405px)); }
+.sidebar .folders-head { align-items: center; font-size: 12px; }
+.folders-head .link-button { flex: none; white-space: nowrap; }
+.folders-panel .show-list { overflow-wrap: anywhere; }
+.folders-panel .show-videos label { min-width: 0; }
+.folders-panel .show-list input { flex: none; accent-color: var(--accent); }
 
-.folders-head .link-button {
-  flex: none;
-  white-space: nowrap;
+@container (max-width: 305px) {
+  .launch-orbit { right: 23px; width: 110px; }
+  .sidebar-bottom { padding-inline: 6px; }
+  .sidebar-bottom button { font-size: 11.5px; gap: 4px; padding-inline: 5px; }
+  .sidebar-bottom button:has(.zone-count) .nav-icon { display: none; }
+}
+/* In short windows the checklist takes the list's place, keeping the session and footer usable. */
+@media (max-height: 760px) {
+  .sidebar:has(.folders-panel) .panel-scroll { display: none; }
+  .sidebar:has(.folders-panel) .open-sessions { max-height: clamp(107px, calc(100vh - 440px), 30vh); }
+  .sidebar .folders-panel { height: auto; flex: 1; min-height: 0; max-height: none; }
+}
+@media (max-height: 625px) {
+  .sidebar { --head-height: 32px; }
+  .sidebar-top { padding-top: 38px; padding-bottom: 8px; }
+  .sidebar-profile button, .assistant-identity { min-height: 27px; padding-block: 1px; }
+  .sidebar .weekly-line { padding-block: 2px; }
+  .sidebar .new-button, .sidebar-find { height: 31px; margin-top: 5px; }
+  .sidebar-bottom { padding-block: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .icon-chevron { transition: none; }
 }

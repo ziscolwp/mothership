@@ -23,7 +23,7 @@ export function SettingsDialog({ onClose, onSaved }: { readonly onClose: () => v
   return (
     <dialog ref={dialog} className="dialog" aria-label="Watched folders" onClose={onClose}>
       <h2>Watched folders</h2>
-      <p className="muted">The folders that hold your clients. Every client in them, and every folder in each client, is listed by itself and kept up to date. Claude starts in the folder you pick.</p>
+      <p className="muted">Choose the folders that hold your clients. New projects will appear in the sidebar automatically.</p>
       <ul className="root-list">
         {roots?.length === 0 && <li className="muted">No folders yet.</li>}
         {roots?.map((r) => (

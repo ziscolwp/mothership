@@ -5,7 +5,7 @@ import { appHome } from '../main/paths'
 import { startHost } from './server'
 
 process.title = 'Mothership host'
-startHost(appHome(), { onExit: () => process.exit(0) })
+startHost(appHome(), { build: process.env['CLIENT_SESSIONS_BUILD'] || null, onExit: () => process.exit(0) })
   .then((host) => {
     // Told to stop: end the sessions and take the socket and pid file away, then exit.
     const stop = (): void => void host.stop().finally(() => process.exit(0))

@@ -5,8 +5,11 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+let writes = 0
+
 export async function writeJson(path: string, value: unknown): Promise<void> {
-  const tmp = `${path}.${process.pid}.tmp`
+  // A name of its own for each write: two at once (a rename sent to every host) never share one.
+  const tmp = `${path}.${process.pid}.${++writes}.tmp`
   await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
   await rename(tmp, path)
 }

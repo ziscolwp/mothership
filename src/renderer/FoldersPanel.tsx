@@ -27,7 +27,12 @@ export function FoldersPanel({ projects, hidden, onShow, onClose }: Props): Reac
   const ordered = [...groups.entries()].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)))
 
   return (
-    <section className="folders-panel" aria-label="Choose folders">
+    <section className="folders-panel" aria-label="Choose folders" onKeyDown={e => {
+      if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+      e.preventDefault()
+      if (query) setQuery('')
+      else onClose()
+    }}>
       <div className="folders-head">
         <strong title="Tick what shows in the list, untick what doesn't">Choose folders</strong>
         <span className="spacer" />
@@ -38,7 +43,7 @@ export function FoldersPanel({ projects, hidden, onShow, onClose }: Props): Reac
           Done
         </button>
       </div>
-      <input className="folders-search" type="search" placeholder="Find a folder" aria-label="Find a folder" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input autoFocus className="folders-search" type="search" placeholder="Find a folder" aria-label="Find a folder" value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className="show-list" role="group" aria-label="Folders">
         {ordered.length === 0 && <p className="muted small">{projects.length === 0 ? 'No folders found.' : 'No folder matches.'}</p>}
         {ordered.map(([agency, list]) => {

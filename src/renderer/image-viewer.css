@@ -1,0 +1,66 @@
+.image-viewer {
+  width: calc(100vw - 76px);
+  height: calc(100vh - 76px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.image-viewer[open] { display: flex; flex-direction: column; }
+.image-viewer::backdrop { background: rgb(5 5 7 / 84%); }
+
+.image-viewer header,
+.image-viewer footer,
+.image-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.image-viewer header,
+.image-viewer footer {
+  flex: none;
+  padding: 10px 14px;
+}
+
+.image-viewer header strong {
+  flex: 1;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-viewer button {
+  min-width: 34px;
+  height: 30px;
+  padding: 0 10px;
+}
+
+.image-controls button:not(:nth-child(2)) { font-size: 18px; }
+.image-controls button:nth-child(2) { min-width: 58px; }
+.image-controls span { color: var(--muted); min-width: 62px; text-align: center; }
+.image-controls:last-child { margin-left: auto; }
+
+.image-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #101012;
+  user-select: none;
+  overscroll-behavior: contain;
+}
+
+.image-stage > * { margin: auto; flex: none; }
+.image-stage img { display: block; cursor: zoom-in; }
+.image-stage[data-zoom="true"] img { cursor: grab; }
+.image-stage[data-zoom="true"] img:active { cursor: grabbing; }
+.image-warning { color: var(--error); padding: 8px 14px 0; }
+.image-issue { max-width: min(440px, 80%); text-align: center; }

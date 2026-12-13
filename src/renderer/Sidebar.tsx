@@ -1,20 +1,28 @@
-// The left panel, top to bottom: New session and Find; the open sessions, always in sight; the
-// clients, one line each; then New client, Choose folders, History and Watched folders.
-
-import { useState } from 'react'
-import { sessionName } from '../shared/names'
-import { clientsOf, whereLabel } from '../shared/projects'
+import { useEffect, useRef, useState } from 'react'
+import { clientsOf } from '../shared/projects'
 import type { HistoryEntry, LiveSession, Project } from '../shared/types'
 import { ClientList } from './ClientList'
 import { FoldersPanel } from './FoldersPanel'
 import { OpenSessions } from './OpenSessions'
 import { useNow } from './parts'
+import type { Preferences } from '../shared/profiles'
+import { activeUsage, providerName, routeProfile } from '../shared/profiles'
+import { accountLabel } from './Accounts'
+import { Icon, Orbit } from './SidebarArt'
+import { sessionMatches } from './sidebarModel'
+import logo from './assets/logo.png'
 
 export type Page = 'session' | 'history' | 'home'
 
 interface Props {
-  /** The open sessions, in their fixed order. */
+  readonly prefs: Preferences
+  readonly onAccounts: () => void
+  readonly onHome: () => void
+  readonly onDefault: (id:string) => void
+  /** The open sessions, in their order (what wants you first). */
   readonly sessions: readonly LiveSession[]
+  /** How many open sessions want you (a question, or work you haven't looked at). */
+  readonly waiting: number
   readonly projects: readonly Project[]
   readonly roots: readonly string[]
   readonly selected: string | null
@@ -22,7 +30,7 @@ interface Props {
   readonly onSelect: (id: string) => void
   /** Opens New session, to name it or pick any folder. */
   readonly onNew: () => void
-  /** Starts Claude in this folder at once. */
+  /** Starts the selected assistant in this folder at once. */
   readonly onStartIn: (folder: string) => void
   /** Shows the next session that needs you. */
   readonly onNextNeedsYou: () => void
@@ -30,7 +38,7 @@ interface Props {
   readonly onSettings: () => void
   readonly onRename: (claudeId: string, name: string | null) => void
   /** Delete a past conversation (asks first; it goes to the Trash). */
-  readonly onDelete: (claudeId: string, name: string) => void
+  readonly onDelete: (claudeId: string, name: string, profileId?: string) => void
   /** Past conversations, newest first. */
   readonly history: readonly HistoryEntry[]
   /** Picks a past conversation up again in its own folder. */
@@ -44,23 +52,98 @@ interface Props {
   readonly onNewVideo: (client: { readonly client: string; readonly clientPath: string; readonly existing: readonly string[] }) => void
 }
 
-export function Sidebar({ sessions, projects, roots, selected, page, onSelect, onNew, onStartIn, onNextNeedsYou, onHistory, onSettings, onRename, onDelete, history, onResume, onResumeEnded, hidden, onShowFolders, onNewClient, onNewVideo }: Props): React.JSX.Element {
+export function Sidebar({ prefs, onAccounts, onHome, onDefault, sessions, waiting, projects, roots, selected, page, onSelect, onNew, onStartIn, onNextNeedsYou, onHistory, onSettings, onRename, onDelete, history, onResume, onResumeEnded, hidden, onShowFolders, onNewClient, onNewVideo }: Props): React.JSX.Element {
   const now = useNow()
+  const chosen = routeProfile(prefs, prefs.defaultId)
+  const next = routeProfile(prefs)
+  const usage = activeUsage(chosen)
+  const high = !!usage && usage.usedPercent >= prefs.threshold
   const [query, setQuery] = useState('')
   const [choosing, setChoosing] = useState(false)
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const found = sessions.filter((s) => words.every((w) => `${sessionName(s)} ${whereLabel(s.cwd, projects, roots)}`.toLowerCase().includes(w)))
-  const waiting = sessions.filter((s) => s.state === 'needs-you').length
+  const found = sessions.filter(s => sessionMatches(s, projects, roots, words))
   const hiddenSet = new Set(hidden)
   const hiddenCount = clientsOf(projects).filter((c) => hiddenSet.has(c.key)).length + projects.filter((p) => hiddenSet.has(p.path) && !hiddenSet.has(p.clientPath)).length
+  const search = useRef<HTMLInputElement>(null)
+  const previous = useRef<HTMLElement | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const scrollBeforeSearch = useRef(0)
+  const chooser = useRef<HTMLButtonElement>(null)
+  const lastSelected = useRef(selected)
+  const visible = selected && found.some(s => s.id === selected) ? selected : null
+  useEffect(() => {
+    // A menu shortcut can switch to a session the current search excludes.
+    if (selected && lastSelected.current !== selected && !visible) setQuery('')
+    lastSelected.current = selected
+  }, [selected, visible])
+  useEffect(() => {
+    const find = (e: KeyboardEvent): void => {
+      if (!e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k' || document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      e.stopPropagation()
+      setChoosing(false)
+      if (document.activeElement !== search.current) {
+        previous.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      }
+      search.current?.focus()
+      search.current?.select()
+    }
+    window.addEventListener('keydown', find, true)
+    return () => window.removeEventListener('keydown', find, true)
+  }, [])
+  useEffect(() => {
+    list.current?.scrollTo(0, query ? 0 : scrollBeforeSearch.current)
+  }, [query])
+  const chooseLabel = hiddenCount > 0 ? `Choose folders (${hiddenCount} hidden)` : 'Choose folders'
 
   return (
     <nav className="sidebar" aria-label="Clients and sessions">
       <div className="sidebar-top">
-        <button className="primary new-button" onClick={onNew} title="New session: name it, or pick any folder (⌘N)">
-          + New session
+        <button className="workspace-brand" aria-label="Home" title="Home" onClick={onHome}>
+          <img src={logo} alt=""/>Mothership
         </button>
-        <input className="sidebar-search" type="search" placeholder="Find a client or session" aria-label="Find a client or session" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div className="sidebar-profile">
+          <div className="assistant-select">
+            <span className={'provider-mark ' + chosen.provider} aria-hidden="true" />
+            <span className="assistant-identity" aria-hidden="true">
+              <strong>{providerName(chosen.provider)}{!chosen.builtin && ' · ' + chosen.label}</strong>
+              {chosen.status?.email && <small>{chosen.status.email}</small>}
+            </span>
+            <select value={prefs.defaultId} onChange={e => onDefault(e.target.value)} aria-label="Default assistant" title={'Default for new sessions · ' + accountLabel(chosen)}>
+              {prefs.profiles.map(p => <option key={p.id} value={p.id}>{accountLabel(p)}</option>)}
+            </select>
+            <Icon name="swap" size={14}/>
+          </div>
+          <button onClick={onAccounts}><Icon name="accounts"/>Accounts</button>
+        </div>
+        {usage && <button onClick={onAccounts} className={'weekly-line' + (high ? ' high' : '')} title="View usage and account limits">
+          <span>Weekly usage</span>
+          <progress aria-label="Used this week" value={usage.usedPercent} max={100}/>
+          <strong>{Math.round(usage.usedPercent)}%</strong>
+          {next.id !== chosen.id && <span className="next-account" title={accountLabel(next)}>Next · {accountLabel(next)}</span>}
+        </button>}
+        <button className="primary new-button" aria-label="+ New session" onClick={onNew} title={'Start with ' + accountLabel(next) + ' (⌘N)'}>
+          <Icon name="add" size={17}/>New session<Orbit/><kbd aria-hidden="true">⌘N</kbd>
+        </button>
+        <div className="sidebar-find">
+          <Icon name="search"/>
+          <input ref={search} className="sidebar-search" type="search" placeholder="Find a client or session" aria-label="Find a client or session"
+            aria-keyshortcuts="Meta+K" value={query} onChange={e => {
+              if (!query) scrollBeforeSearch.current = list.current?.scrollTop ?? 0
+              setQuery(e.target.value)
+            }}
+            onKeyDown={e => {
+              if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+              e.preventDefault()
+              setQuery('')
+              if (previous.current?.isConnected) previous.current.focus()
+              previous.current = null
+            }}
+          />
+          {query ? <button aria-label="Clear search" onClick={() => { setQuery(''); search.current?.focus() }}>
+            <Icon name="close"/>
+          </button> : <kbd aria-hidden="true">⌘K</kbd>}
+        </div>
       </div>
 
       <OpenSessions
@@ -72,34 +155,29 @@ export function Sidebar({ sessions, projects, roots, selected, page, onSelect, o
         }}
         projects={projects}
         roots={roots}
-        selected={page === 'session' ? selected : null}
+        selected={page === 'session' ? visible : null}
         now={now}
         onSelect={onSelect}
         onRename={onRename}
         onResumeEnded={onResumeEnded}
-        onNextNeedsYou={onNextNeedsYou}
+        onNextNeedsYou={() => { setQuery(''); onNextNeedsYou() }}
         waiting={waiting}
       />
 
-      <div className="panel-scroll">
-        <ClientList projects={projects} sessions={sessions} history={history} hidden={hidden} words={words} now={now} onStartIn={onStartIn} onResume={onResume} onRename={onRename} onDelete={onDelete} onNewVideo={onNewVideo} />
+      <div ref={list} className="panel-scroll">
+        <ClientList projects={projects} sessions={sessions} history={history} hidden={hidden} words={words} now={now} onStartIn={onStartIn} onResume={onResume} onRename={onRename} onDelete={onDelete} onNewClient={onNewClient} onNewVideo={onNewVideo} />
       </div>
 
-      <div className="sidebar-actions">
-        <button className="link-button" onClick={onNewClient} title="Make a client folder with its first video">
-          + New client
-        </button>
-        <button className="link-button" aria-expanded={choosing} onClick={() => setChoosing(!choosing)} title="Tick the clients and folders you want in the list, untick the ones you don't">
-          Choose folders{hiddenCount > 0 ? ` (${hiddenCount} hidden)` : ''}
-        </button>
-      </div>
-      {choosing && <FoldersPanel projects={projects} hidden={hidden} onShow={onShowFolders} onClose={() => setChoosing(false)} />}
+      {choosing && <FoldersPanel projects={projects} hidden={hidden} onShow={onShowFolders} onClose={() => { setChoosing(false); chooser.current?.focus() }} />}
       <div className="sidebar-bottom">
-        <button className={`link-button${page === 'history' ? ' is-on' : ''}`} onClick={onHistory} title="Every past conversation (⌘Y)">
-          All history
+        <button aria-current={page === 'history' ? 'page' : undefined} onClick={onHistory} title="Every past conversation (⌘Y)">
+          <Icon name="history"/>All history
         </button>
-        <button className="link-button" onClick={onSettings} title="Where your clients are (⌘,)">
-          Watched folders…
+        <button ref={chooser} aria-expanded={choosing} onClick={() => setChoosing(!choosing)} aria-label={chooseLabel} title={chooseLabel}>
+          <Icon name="folders"/>Choose folders{hiddenCount > 0 && <span className="zone-count">{hiddenCount}</span>}
+        </button>
+        <button aria-label="Watched folders…" onClick={onSettings} title="Watched folders (⌘,)">
+          <Icon name="settings" size={17}/>
         </button>
       </div>
     </nav>

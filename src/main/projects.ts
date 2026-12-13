@@ -1,7 +1,7 @@
 // Finding the clients under the watched folders, and every folder in each, as they are on disk.
 //
-// A folder with a `Base` folder inside is a client. A folder whose own folders have one is an
-// agency, and every folder in it is a client (with a Base yet or not). Where there is no Base at
+// A folder whose own folders have a `Base` inside is an agency (a stray Base of its own aside), and
+// every folder in it is a client (with a Base yet or not). Otherwise a folder with a Base is a client. With no Base at
 // all, the names decide: videos inside (`Video 3`, `41`) make a client; clients with videos inside
 // make an agency; anything else is a client. Nothing has to be added by hand or laid out one way.
 
@@ -30,9 +30,11 @@ async function clientsIn(root: string, top: string): Promise<FoundClient[]> {
   const path = join(root, top)
   const folders = await foldersIn(path)
   const itself: FoundClient = { root, clientPath: path, agency: null, folders }
+  const inside = await Promise.all(folders.filter((name) => !isBaseName(name)).map(async (name) => ({ name, folders: await foldersIn(join(path, name)) })))
+  // Clients with a Base inside make an agency, even one with a stray Base of its own.
+  if (inside.some((f) => f.folders.some(isBaseName))) return inside.map((f) => ({ root, clientPath: join(path, f.name), agency: top, folders: f.folders }))
   if (folders.some(isBaseName)) return [itself]
-  const inside = await Promise.all(folders.map(async (name) => ({ name, folders: await foldersIn(join(path, name)) })))
-  const isAgency = inside.some((f) => f.folders.some(isBaseName)) || (!folders.some(isVideoName) && inside.some((f) => f.folders.some(isVideoName)))
+  const isAgency = !folders.some(isVideoName) && inside.some((f) => f.folders.some(isVideoName))
   return isAgency ? inside.map((f) => ({ root, clientPath: join(path, f.name), agency: top, folders: f.folders })) : [itself]
 }
 

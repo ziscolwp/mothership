@@ -2,44 +2,46 @@
 // itself; any other folder can still be chosen. From a folder's +, the folder is chosen.
 
 import { useEffect, useRef, useState } from 'react'
+import type { Preferences } from '../shared/profiles'
+import { providerName, routeProfile } from '../shared/profiles'
+import { AssistantPicker } from './Accounts'
 import { sessionName, tidyName } from '../shared/names'
 import { clientsOf, projectLabel, projectOf, seqKey } from '../shared/projects'
-import type { LiveSession, Project } from '../shared/types'
+import type { HistoryEntry, LiveSession, Project } from '../shared/types'
 
 interface Props {
+  readonly history: readonly HistoryEntry[]
+  readonly prefs: Preferences
   readonly projects: readonly Project[]
   readonly roots: readonly string[]
   readonly sessions: readonly LiveSession[]
   /** The folder it starts in, when opened from a project's + or "New session here". */
   readonly startIn?: string
-  readonly onStart: (cwd: string, name: string | null) => Promise<string | null>
+  readonly onStart: (cwd: string, name: string | null, profileId: string) => Promise<string | null>
   readonly onClose: () => void
 }
 
-export function NewSessionDialog({ projects, roots, sessions, startIn, onStart, onClose }: Props): React.JSX.Element {
+export function NewSessionDialog({ history, prefs, projects, roots, sessions, startIn, onStart, onClose }: Props): React.JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null)
+  const [choice, setChoice] = useState<string>()
+  const account = routeProfile(prefs,choice)
   const [cwd, setCwd] = useState<string | null>(startIn ?? null)
   const [picking, setPicking] = useState(startIn === undefined)
   const [name, setName] = useState('')
   const [query, setQuery] = useState('')
-  const [recent, setRecent] = useState<Project[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => dialog.current?.showModal(), [])
-  useEffect(() => {
-    void window.api.history().then((entries) => {
-      const seen = new Set<string>()
-      const list: Project[] = []
-      for (const cwdOf of [...sessions.map((s) => s.cwd), ...entries.map((e) => e.cwd)]) {
-        const p = projectOf(cwdOf, projects)
-        if (p && !seen.has(p.path)) {
-          seen.add(p.path)
-          list.push(p)
-        }
-      }
-      setRecent(list.slice(0, 6))
-    })
-  }, [projects, sessions])
+  const recent: Project[] = []
+  const seen = new Set<string>()
+  for (const {cwd: path} of [...sessions, ...history]) {
+    const project = projectOf(path, projects)
+    if (project && !seen.has(project.path)) {
+      seen.add(project.path)
+      recent.push(project)
+      if (recent.length === 6) break
+    }
+  }
 
   const chosen = cwd === null ? null : projectOf(cwd, projects)
   const key = cwd === null ? null : seqKey(cwd, projects)
@@ -55,9 +57,9 @@ export function NewSessionDialog({ projects, roots, sessions, startIn, onStart, 
     setError(null)
   }
   const start = async (): Promise<void> => {
-    if (cwd === null) return
+    if (cwd === null || busy) return
     setBusy(true)
-    const problem = await onStart(cwd, tidyName(name))
+    const problem = await onStart(cwd, tidyName(name), account.id)
     setBusy(false)
     if (problem) setError(problem)
   }
@@ -65,24 +67,24 @@ export function NewSessionDialog({ projects, roots, sessions, startIn, onStart, 
   return (
     <dialog ref={dialog} className="dialog new-session" aria-label="New session" onClose={onClose}>
       <h2>New session</h2>
+      <div className="field"><span>Assistant</span><AssistantPicker prefs={prefs} value={account.id} onChange={setChoice}/></div>
+      {choice === undefined && account.id!==prefs.defaultId && <p className="muted">Your default account reached its weekly threshold. This session will use your backup.</p>}
       <label className="field">
         <span>Name</span>
-        <input value={name} placeholder="Automatic: Claude names it from your first prompt" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && cwd !== null && void start()} autoFocus />
+        <input value={name} placeholder="Optional. Leave blank to name it automatically." onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && cwd !== null && void start()} autoFocus />
       </label>
       <div className="field">
         <span>Folder</span>
         <div>
           {cwd !== null && (
             <div className="chosen">
-              <strong>{projectLabel(cwd, projects, roots)}</strong>
+              <strong title={cwd}>{projectLabel(cwd, projects, roots)}</strong>
               {!picking && (
                 <button className="link-button" onClick={() => setPicking(true)}>
                   Change
                 </button>
               )}
-              <div className="runs-in" title={cwd}>
-                Runs in {cwd}
-              </div>
+              <div className="runs-in" title={cwd}>Runs in {cwd}</div>
             </div>
           )}
           {picking && (
@@ -140,7 +142,7 @@ export function NewSessionDialog({ projects, roots, sessions, startIn, onStart, 
       {cwd !== null && (
         <p className="hint">
           {here.length > 0 ? `${here.length} already open in ${chosen?.kind === 'video' ? 'this video' : 'this folder'}: ${here.map((s) => sessionName(s)).join(', ')}. ` : ''}
-          {name.trim() === '' ? `With no name it shows as “${seq > 1 ? `New session ${seq}` : 'New session'}” until Claude names it from your first prompt; rename it any time.` : ''}
+          {name.trim() === '' && seq > 1 ? `This one starts as “New session ${seq}”.` : ''}
         </p>
       )}
       {error && (
@@ -152,7 +154,7 @@ export function NewSessionDialog({ projects, roots, sessions, startIn, onStart, 
         <span className="spacer" />
         <button onClick={onClose}>Cancel</button>
         <button className="primary" disabled={cwd === null || busy} onClick={() => void start()}>
-          Start Claude
+          Start {providerName(account.provider)}
         </button>
       </div>
     </dialog>

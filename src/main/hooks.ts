@@ -8,6 +8,7 @@ import { watch } from 'node:fs'
 import type { FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import type { HookInput } from '../shared/types'
+import { writeShellKit } from './shell'
 
 const HOOK_SCRIPT = `#!/bin/sh
 # Mothership: hands one Claude Code hook event to the app. Does nothing outside the app's sessions.
@@ -21,7 +22,13 @@ mv "$tmp" "$tmp.json"
 exit 0
 `
 
-export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'Notification', 'SessionEnd'] as const
+export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'Notification', 'SessionEnd', 'StopFailure', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'SubagentStart', 'SubagentStop'] as const
+
+/**
+ * Events wanted for some tools only. PostToolUse carries a tool's whole answer; the app wants it
+ * just for the pictures MCP tools hand back (a screenshot, a captured frame).
+ */
+const MATCHERS: Partial<Record<(typeof HOOK_EVENTS)[number], string>> = { PostToolUse: 'mcp__.*' }
 
 /** A path inside single quotes for /bin/sh. */
 const quoted = (path: string): string => `'${path.replace(/'/g, `'\\''`)}'`
@@ -29,9 +36,20 @@ const quoted = (path: string): string => `'${path.replace(/'/g, `'\\''`)}'`
 export interface HookFiles {
   readonly settings: string
   readonly events: string
+  /** Where the pictures tools hand back are kept, one folder per session. */
+  readonly shots: string
+  /** The folder of the tab scripts (see shell.ts): hook.sh, launch.sh, claude.sh. */
+  readonly kit: string
 }
 
-/** Writes hook.sh and claude-settings.json (every launch, so they match this version of the app). */
+// The status line receives the full session status. Only numeric weekly quota data leaves this process.
+const STATUS_SCRIPT = `#!/bin/sh
+value=$(/usr/bin/jq -ce '(.rate_limits.seven_day // empty) | select((.used_percentage|type)=="number" and (.resets_at|type)=="number") | {hook_event_name:"WeeklyUsage", usedPercent:.used_percentage, resetsAt:.resets_at}' 2>/dev/null) || exit 0
+printf '%s' "$value" | /bin/sh "$(dirname "$0")/hook.sh"
+printf '%s' "$value" | /usr/bin/jq -r '"Weekly usage  "+(.usedPercent|tostring)+"%"'
+`
+
+/** Writes hook.sh, claude-settings.json and the tab scripts (every launch, so they match this version of the app). */
 export async function writeHookFiles(home: string): Promise<HookFiles> {
   const script = join(home, 'hook.sh')
   const settings = join(home, 'claude-settings.json')
@@ -39,10 +57,18 @@ export async function writeHookFiles(home: string): Promise<HookFiles> {
   await mkdir(events, { recursive: true })
   await writeFile(script, HOOK_SCRIPT, 'utf8')
   await chmod(script, 0o755)
+  await writeShellKit(home)
   const command = { type: 'command', command: `/bin/sh ${quoted(script)}`, timeout: 10 }
-  const hooks = Object.fromEntries(HOOK_EVENTS.map((event) => [event, [{ hooks: [command] }]]))
-  await writeFile(settings, `${JSON.stringify({ hooks }, null, 2)}\n`, 'utf8')
-  return { settings, events }
+  const hooks = Object.fromEntries(HOOK_EVENTS.map((event) => [event, [{ ...(MATCHERS[event] ? { matcher: MATCHERS[event] } : {}), hooks: [command] }]]))
+  // PostToolUse fires after a successful read. Discard all response content before writing an event.
+  const readFilter = 'select(.tool_input.file_path? | strings | test("[.](png|jpe?g|gif|webp|bmp|tiff?|heic|avif)$";"i")) | {hook_event_name:"PostToolUse",tool_name:"Read",tool_input:{file_path:.tool_input.file_path}}'
+  const readCommand = `picture=$(/usr/bin/jq -ce ${quoted(readFilter)} 2>/dev/null) || exit 0; printf '%s' "$picture" | ${command.command}`
+  hooks.PostToolUse!.push({ matcher: '^Read$', hooks: [{ ...command, command: readCommand }] })
+  const status = join(home, 'weekly.sh')
+  await writeFile(status, STATUS_SCRIPT, { mode: 0o700 })
+  const statusLine = { type: 'command', command: `/bin/sh ${quoted(status)}` }
+  await writeFile(settings, `${JSON.stringify({ hooks, statusLine }, null, 2)}\n`, 'utf8')
+  return { settings, events, shots: join(home, 'shots'), kit: home }
 }
 
 export interface HookEvent {

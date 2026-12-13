@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { terminalKey } from '../src/renderer/keys'
+import { SENDS, terminalKey } from '../src/renderer/keys'
 
 const key = (key: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {}, type = 'keydown') => ({ type, key, metaKey: mods.meta === true, ctrlKey: mods.ctrl === true, shiftKey: mods.shift === true })
 
@@ -26,5 +26,23 @@ describe('a key pressed in a terminal', () => {
     expect(terminalKey(key('c', { meta: true }), false)).toBe('menu')
     expect(terminalKey(key('Enter', { shift: true }), false)).toBe('newline')
     expect(terminalKey(key('Enter'), false)).toBe('terminal')
+  })
+
+  it('⌘Enter makes a new line too, and never sends the prompt', () => {
+    expect(terminalKey(key('Enter', { meta: true }), false)).toBe('newline')
+    // The keypress that follows would reach Claude as a plain Enter: it is dropped.
+    expect(terminalKey(key('Enter', { meta: true }, 'keypress'), false)).toBe('drop')
+    expect(terminalKey(key('Enter', { shift: true }, 'keypress'), false)).toBe('drop')
+    expect(terminalKey(key('Enter', {}, 'keypress'), false)).toBe('terminal')
+  })
+
+  it('edits the line the Mac way: ⌘⌫ deletes it, ⌘← and ⌘→ go to its ends', () => {
+    expect(terminalKey(key('Backspace', { meta: true }), false)).toBe('delete-line')
+    expect(terminalKey(key('ArrowLeft', { meta: true }), false)).toBe('line-start')
+    expect(terminalKey(key('ArrowRight', { meta: true }), false)).toBe('line-end')
+    expect(terminalKey(key('Backspace'), false)).toBe('terminal')
+    expect(terminalKey(key('ArrowLeft'), false)).toBe('terminal')
+    expect(SENDS['delete-line']).toBe('\x15')
+    expect(SENDS.newline).toBe('\x1b\r')
   })
 })

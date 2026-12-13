@@ -1,111 +1,127 @@
-/* Below the open sessions: the clients, one line each, and what an open client shows. */
-
-/* The clients: an agency's name, then its clients, one line each */
-
-.client-list {
-  padding-top: 2px;
-}
-
-.agency-head {
-  margin: 10px 6px 2px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--muted);
-  opacity: 0.8;
-}
-
-.agency-group:first-of-type .agency-head {
-  margin-top: 0;
-}
-
-.client-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  border-radius: 7px;
-}
-
-.client-row:hover {
-  background: var(--hover);
-}
-
-.client-toggle {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 6px;
-  background: none;
-  border: 0;
-  border-radius: 7px;
-  text-align: left;
-  color: var(--text);
-}
-
-.client-toggle:hover:not(:disabled) {
-  background: none;
-}
-
-.twisty {
+/* A client keeps the same mark here and in its open sessions. */
+.client-mark {
+  display: inline-grid;
+  place-items: center;
   flex: none;
-  width: 10px;
+  height: 22px;
+  width: 22px;
   font-size: 10px;
-  color: var(--muted);
+  line-height: 1;
+  font-weight: 650;
+  letter-spacing: -.15px;
+  border-radius: 7px;
+  color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 15%, #171921);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mark) 9%, transparent);
 }
+.mark-blue { --mark: #99bbff; }
+.mark-jade { --mark: #79dfc5; }
+.mark-apricot { --mark: #ffb689; }
+.mark-iris { --mark: #bca6ff; }
+.mark-rose { --mark: #f4a8c7; }
+.mark-sky { --mark: #83d1f7; }
+.mark-gold { --mark: #eeca81; }
 
-.client-name {
+.new-client, .agency-head button, .client-toggle, .client-row {
+  display: flex;
+  align-items: center;
+  background: none;
+  border: none;
+}
+.new-client {
+  margin-left: auto;
+  margin-right: -5px;
+  padding: 5px 6px;
+  gap: 4px;
+  color: var(--accent);
+  font-weight: 530;
+  font-size: 12px;
+}
+.agency-group + .agency-group { margin-top: 9px; }
+.agency-head { margin: 0 0 2px; }
+.agency-head button {
+  padding: 0 5px;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 570;
+  text-align: left;
+}
+.agency-head button:disabled { opacity: 1; }
+.agency-head button:hover:not(:disabled) { color: var(--text); }
+.agency-head .icon-chevron { color: #939bad; }
+.agency-head .icon-star, .favorite-button[aria-pressed=true] .icon-star { color: #eec27b; fill: currentColor; }
+.agency-count { font-size: 11px; font-weight: 460; color: #939bae; font-variant-numeric: tabular-nums; }
+.agency-name, .client-name, .favorite-agency {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
 }
-
-.client.is-open > .client-row .client-name {
-  font-weight: 600;
+.client-row { position: relative; height: 33px; border-radius: 8px; gap: 1px; }
+.client-toggle {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  gap: 10px;
+  padding: 0 6px 0 8px;
+  text-align: left;
+  color: #e3e6ef;
+  font-weight: 480;
 }
-
+.client-toggle:hover:not(:disabled) { background: transparent; }
+.client.is-open > .client-row { background: #222630; }
+.client.is-open .client-name { color: #f8faff; font-weight: 600; }
+.client-row:is(:hover, :focus-within) { background: var(--hover); }
 .client-dots {
   flex: none;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
 }
+.client-dots .state-dot { width: 7px; height: 7px; }
+.client-dots .is-working { background: var(--working); border: none; animation: none; }
+.favorite-agency { color: var(--muted); font-size: 11px; max-width: 38%; margin-left: auto; }
 
-/* +: start Claude here at once. Quiet until you point at its row. */
-.start-here {
-  flex: none;
+/* Put actions on the row being used, retaining the full name column at rest. */
+.start-here, .favorite-button {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-right: 4px;
-  padding: 0 0 1px;
-  border-radius: 50%;
-  border-color: transparent;
-  background: none;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  flex: none;
   color: var(--muted);
-  font-size: 16px;
-  line-height: 1;
+  background: transparent;
+  border: none;
 }
-
-.client-row:hover .start-here,
-.folder-row:hover .start-here {
-  border-color: var(--line);
-  color: var(--text);
+.start-here { margin-right: 4px; }
+.start-here:hover:not(:disabled), .favorite-button:hover:not(:disabled) { color: var(--text); background: #ffffff12; }
+.favorite-button:hover:not(:disabled) { color: #efc379; }
+.client-row .start-here { color: var(--accent); }
+.client-row .start-here:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); }
+@media (hover: hover) {
+  .client-row:not(:hover, :focus-within) .favorite-button,
+  .client:not(.is-open) .client-row:not(:hover, :focus-within) .start-here {
+    position: absolute;
+    opacity: 0;
+    right: 4px;
+  }
+  .client-row:not(:hover, :focus-within) .favorite-button { right: 30px; }
 }
-
-.start-here:hover:not(:disabled) {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-text);
+@media (max-height: 625px) {
+  .client-row { height: 30px; }
+  .client-mark { height: 20px; width: 20px; }
+  .agency-group + .agency-group { margin-top: 6px; }
 }
-
 /* An open client: its past sessions, then its folders (folded away until you ask) */
 
 .client-body {
-  margin: 0 0 8px 13px;
+  margin: 0 0 8px 18px;
   padding-left: 9px;
   border-left: 1px solid var(--line);
 }
@@ -178,7 +194,7 @@
   opacity: 0;
 }
 
-.past-row:hover .delete-button,
+.past-row:is(:hover, :focus-within) .delete-button,
 .delete-button:focus-visible {
   opacity: 1;
 }
@@ -211,7 +227,7 @@
 }
 
 .folder-list {
-  margin-left: 18px;
+  margin-left: 14px;
 }
 
 .folder-row {
@@ -239,3 +255,6 @@
 .folder-row.is-folder .folder-name {
   color: var(--muted);
 }
+
+.folder-row > .nav-icon { color: var(--muted); }
+.folder-row.is-video > .nav-icon { color: var(--accent); }

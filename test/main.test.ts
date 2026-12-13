@@ -1,7 +1,9 @@
+// # TODO: split by concern
 // The main-process parts against real files and processes: the hook bridge, History, the folder
 // browser, the name store, and sessions running a stand-in for claude in a real terminal.
 
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +12,7 @@ import { hostBinary } from '../src/main/host-client'
 import { createClient, createVideo } from '../src/main/create'
 import { findProjects } from '../src/main/projects'
 import { EventInbox, writeHookFiles } from '../src/main/hooks'
+import { patchLegacyHook } from '../src/main/legacy-hook'
 import type { HookEvent } from '../src/main/hooks'
 import { Sessions } from '../src/main/sessions'
 import { Store } from '../src/main/store'
@@ -30,7 +33,7 @@ describe('hook bridge', () => {
     const home = await temp()
     const files = await writeHookFiles(home)
     const settings = JSON.parse(await readFile(files.settings, 'utf8')) as { hooks: Record<string, unknown> }
-    expect(Object.keys(settings.hooks).sort()).toEqual(['Notification', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit'])
+    expect(Object.keys(settings.hooks).sort()).toEqual(['Notification', 'PermissionRequest', 'PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit'])
     const got: HookEvent[] = []
     const inbox = new EventInbox(files.events, (e) => got.push(e))
     await inbox.start()
@@ -69,6 +72,46 @@ describe('hook bridge', () => {
     // The command runs as written by Claude Code's shell: it must find the script.
     execFileSync('/bin/sh', ['-c', command], { input: '{}', env: { ...process.env, CLIENT_SESSIONS_TAB: 't-2', CLIENT_SESSIONS_EVENTS: files.events } })
     expect((await readdir(files.events)).length).toBe(1)
+  })
+})
+
+describe('hook script for sessions on the host from before background agents', () => {
+  const run = async (input: unknown): Promise<string[]> => {
+    const home = await temp()
+    const events = join(home, 'events')
+    await mkdir(events)
+    await patchLegacyHook(home)
+    execFileSync('/bin/sh', [join(home, 'hook.sh')], { input: JSON.stringify(input), env: { ...process.env, CLIENT_SESSIONS_TAB: 't-1', CLIENT_SESSIONS_EVENTS: events } })
+    const names = await readdir(events)
+    // What the old host reads is exactly what Claude Code sent.
+    for (const name of names) expect(JSON.parse(await readFile(join(events, name), 'utf8'))).toEqual({ tab: 't-1', input })
+    return names.filter((n) => n.startsWith('.ev.') && n.endsWith('.json'))
+  }
+  const agent = { id: 'a1', type: 'subagent', status: 'running', description: 'Plates P1' }
+  const command = { id: 'b1', type: 'shell', status: 'running', command: 'npx remotion studio' }
+
+  it('keeps the end of a turn from the old host while agents the turn started still run', async () => {
+    expect(await run({ session_id: 's', hook_event_name: 'Stop', stop_hook_active: false, background_tasks: [agent, command], session_crons: [], last_assistant_message: 'Two of five are done.\n\nThe rest still run.' })).toHaveLength(0)
+    expect(await run({ hook_event_name: 'Stop', background_tasks: [{ type: 'workflow' }], last_assistant_message: `${'Why? Because "it" runs.\n'.repeat(4000)}Still running.` })).toHaveLength(0)
+  })
+
+  it('hands every other event on untouched', async () => {
+    // A finished turn: nothing runs, or only commands that never report back.
+    expect(await run({ hook_event_name: 'Stop', background_tasks: [], last_assistant_message: 'Done.' })).toHaveLength(1)
+    expect(await run({ hook_event_name: 'Stop', background_tasks: [command], last_assistant_message: 'Studio is up.' })).toHaveLength(1)
+    expect(await run({ hook_event_name: 'Stop' })).toHaveLength(1)
+    // A turn that ends on a question to you is yours, agents or not.
+    expect(await run({ hook_event_name: 'Stop', background_tasks: [agent], last_assistant_message: 'Half done.\n\nShould I open the project?' })).toHaveLength(1)
+    expect(await run({ hook_event_name: 'Stop', background_tasks: [agent], last_assistant_message: 'He said "wait".\n\n**Want me to go on?**\n' })).toHaveLength(1)
+    expect(await run({ hook_event_name: 'Stop', background_tasks: [agent], last_assistant_message: 'Should I use "Months 2 to 4"? ' })).toHaveLength(1)
+    expect(await run({ hook_event_name: 'Stop', background_tasks: [agent], last_assistant_message: 'Is it "this one?"' })).toHaveLength(1)
+    // A long answer is read as fast as a short one.
+    expect(await run({ hook_event_name: 'Stop', background_tasks: [agent], last_assistant_message: `${'A line with "quotes" and a \\ slash.\n'.repeat(4000)}Go on?` })).toHaveLength(1)
+    // Words about agents inside what was said or typed are not agents.
+    expect(await run({ hook_event_name: 'UserPromptSubmit', prompt: 'why is {"hook_event_name":"Stop"} with {"type":"subagent"} ignored' })).toHaveLength(1)
+    expect(await run({ hook_event_name: 'Stop', background_tasks: [], last_assistant_message: 'It lists {"type":"subagent"} there.' })).toHaveLength(1)
+    expect(await run({ hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' })).toHaveLength(1)
+    expect(await run({ hook_event_name: 'SubagentStop', background_tasks: [agent] })).toHaveLength(1)
   })
 })
 
@@ -132,6 +175,8 @@ describe('folders and names', () => {
       'Jules/2/script',
       'mesa/Wren/2', 'mesa/Wren/10', 'mesa/cora/1',
       'FINANCE/TAXES',
+      // An agency with a stray Base of its own (a tool wrote notes there) is still an agency.
+      'MAX/Base', 'MAX/Tyler/Base', 'MAX/Tyler/Video 1', 'MAX/Diet/Base',
       '.hidden/x/Base', '_Archive/y/Base'
     ]
     for (const d of dirs) await mkdir(join(root, d), { recursive: true })
@@ -155,6 +200,9 @@ describe('folders and names', () => {
       'Kite Media | Paperdesk | 41 | video',
       'Kite Media | Paperdesk | Base | folder',
       'Kite Media | Paperdesk | Video 38 | video',
+      'MAX | Diet | Base | folder',
+      'MAX | Tyler | Base | folder',
+      'MAX | Tyler | Video 1 | video',
       'mesa | Wren | 10 | video',
       'mesa | Wren | 2 | video',
       'mesa | cora | 1 | video'
@@ -209,6 +257,58 @@ describe('sessions in a real terminal', () => {
   let sessions: Sessions | null = null
   afterEach(() => sessions?.stopAll())
 
+  it('keeps working while a background agent runs, says what it did, and keeps the pictures', async () => {
+    const home = await temp()
+    const folder = await temp()
+    const files = await writeHookFiles(home)
+    const store = new Store(home)
+    await store.load()
+    process.env['CLIENT_SESSIONS_CLAUDE'] = join(import.meta.dirname, 'stub-claude.sh')
+    process.env['CLIENT_SESSIONS_SHELL'] = '/bin/sh'
+    sessions = new Sessions(files, store)
+    const live = sessions
+    const inbox = new EventInbox(files.events, (e) => live.hook(e.tab, e.input))
+    await inbox.start()
+    const alerts: LiveSession[] = []
+    live.on('needsYou', (s) => alerts.push(s))
+    const one = await live.start({ cwd: folder })
+    const now = (): LiveSession | undefined => live.list()[0]
+    await waitFor(() => now()?.state === 'ready', 'ready')
+
+    // Its turn ends with an agent still running: not yours yet, and no alert.
+    live.input(one.id, 'bg render it\r')
+    await waitFor(() => now()?.wait === 'background', 'waiting on the agent')
+    expect(now()).toMatchObject({ state: 'working', reason: 'Waiting for 1 background agent: Rendering the video', said: 'The render is running.' })
+    expect(alerts).toHaveLength(0)
+    // The agent reports back and Claude finishes: now it is yours, with what it said.
+    live.input(one.id, 'report\r')
+    await waitFor(() => now()?.state === 'needs-you', 'finished')
+    expect(now()).toMatchObject({ wait: 'turn', said: 'The render is done.' })
+    expect(alerts).toHaveLength(1)
+
+    // Each tool call goes on the Activity list as it starts; a picture it opens is kept with it.
+    const stepped: string[] = []
+    live.on('step', (_id, step) => stepped.push(step.label))
+    live.input(one.id, 'look at the takes\r')
+    await waitFor(() => now()?.wait === 'question', 'the question')
+    expect(now()).toMatchObject({ state: 'needs-you', said: 'Which one should I keep?', activity: null })
+    expect(live.steps(one.id)).toMatchObject([
+      { n: 1, label: 'Reading frame.png', agent: null, image: join(folder, 'frame.png') },
+      { n: 2, label: 'Running npm test', agent: 'Explore', image: null }
+    ])
+    expect(stepped).toEqual(['Reading frame.png', 'Running npm test'])
+
+    // A picture an MCP tool hands back is saved in the app's folder, and goes when the session does.
+    live.input(one.id, 'shot\r')
+    await waitFor(() => live.steps(one.id).length === 3, 'the picture')
+    const shot = live.steps(one.id)[2]
+    expect(shot).toMatchObject({ label: 'Picture from premiere-pro: capture frame', image: join(files.shots, one.id, '1.png') })
+    expect((await readFile(shot?.image ?? '')).subarray(1, 4).toString()).toBe('PNG')
+    live.close(one.id)
+    await waitFor(() => !existsSync(join(files.shots, one.id)), 'its pictures removed')
+    inbox.stop()
+  })
+
   it('starts claude in its folder with its own id and name, follows the hook events, and resumes', async () => {
     const home = await temp()
     const folder = await temp()
@@ -246,7 +346,26 @@ describe('sessions in a real terminal', () => {
     live.input(first.id, '1')
     expect(live.list()[0]?.state).toBe('working')
 
+    // Claude exits: the tab carries on as a plain terminal in the same folder.
     live.input(first.id, '\rexit\r')
+    await waitFor(() => live.list()[0]?.state === 'shell' && live.list()[0]?.exitCode === 0, 'a terminal after Claude exits')
+    expect(live.list()[0]).toMatchObject({ wait: null, reason: null })
+    await waitFor(() => output.includes('Claude has exited'), 'the line that says so')
+    live.input(first.id, 'echo in-$(basename "$PWD")-$((40 + 2))\r')
+    await waitFor(() => output.includes(`in-${folder.split('/').pop()}-42`), 'a command run in the terminal')
+    // Claude going away is not something to tell you about.
+    expect(alerts).toHaveLength(3)
+    // Starting Claude again there picks the conversation up, and the app follows it as before.
+    live.relaunch(first.id)
+    await waitFor(() => output.includes(`session ${first.claudeId} (resumed)`), 'the resumed banner in the same terminal')
+    await waitFor(() => live.list()[0]?.state === 'ready', 'ready again')
+    expect(live.list()[0]).toMatchObject({ id: first.id, exitCode: null })
+    live.input(first.id, 'more\r')
+    await waitFor(() => live.list()[0]?.state === 'needs-you', 'its next turn')
+    // Claude exits again, and so does the terminal: now the session has ended.
+    live.input(first.id, 'exit\r')
+    await waitFor(() => live.list()[0]?.state === 'shell', 'a terminal again')
+    live.input(first.id, 'exit\r')
     await waitFor(() => live.list()[0]?.state === 'ended', 'ended')
     // Resume on the ended session: the new one takes its place and keeps #1.
     const resumed = await live.start({ cwd: folder, resume: first.claudeId, replaces: first.id })
@@ -257,6 +376,47 @@ describe('sessions in a real terminal', () => {
     // Asking for a conversation already open hands back that session.
     expect((await live.start({ cwd: folder, resume: first.claudeId })).id).toBe(resumed.id)
     inbox.stop()
+  }, 20_000)
+
+  it.runIf(existsSync('/bin/zsh'))('in zsh, your own files load in the terminal Claude leaves, and `claude` typed there is followed', async () => {
+    const home = await temp()
+    const folder = await temp()
+    // A stand-in for your home folder, with a .zshrc of its own.
+    const userHome = await temp()
+    await writeFile(join(userHome, '.zshrc'), 'export FROM_RC=yes\nPS1="rc> "\n')
+    const files = await writeHookFiles(home)
+    const store = new Store(home)
+    await store.load()
+    const before = { HOME: process.env['HOME'], ZDOTDIR: process.env['ZDOTDIR'] }
+    process.env['HOME'] = userHome
+    delete process.env['ZDOTDIR']
+    process.env['CLIENT_SESSIONS_CLAUDE'] = join(import.meta.dirname, 'stub-claude.sh')
+    process.env['CLIENT_SESSIONS_SHELL'] = '/bin/zsh'
+    try {
+      sessions = new Sessions(files, store)
+      const live = sessions
+      const inbox = new EventInbox(files.events, (e) => live.hook(e.tab, e.input))
+      await inbox.start()
+      let output = ''
+      live.on('data', (_id, data) => (output += data))
+      const one = await live.start({ cwd: folder })
+      await waitFor(() => live.list()[0]?.state === 'ready', 'ready')
+      live.input(one.id, 'exit\r')
+      await waitFor(() => live.list()[0]?.state === 'shell', 'a terminal after Claude exits')
+      // Your .zshrc ran, and zsh's folder for its files is yours again (none set here).
+      live.input(one.id, 'echo rc=$FROM_RC zd=${ZDOTDIR-none}\r')
+      await waitFor(() => output.includes('rc=yes zd=none'), () => `your zsh files (output ${JSON.stringify(output.slice(-400))})`)
+      const other = '99999999-9999-4999-8999-999999999999'
+      live.input(one.id, `claude --session-id ${other}\r`)
+      await waitFor(() => output.includes(`session ${other}`), 'claude typed in the terminal')
+      await waitFor(() => live.list()[0]?.state === 'ready', 'followed again')
+      expect(live.list()[0]?.claudeId).toBe(other)
+      inbox.stop()
+    } finally {
+      process.env['CLIENT_SESSIONS_SHELL'] = '/bin/sh'
+      if (before.HOME !== undefined) process.env['HOME'] = before.HOME
+      if (before.ZDOTDIR !== undefined) process.env['ZDOTDIR'] = before.ZDOTDIR
+    }
   }, 20_000)
 
   it('refuses a folder that is not there and an id that is not one', async () => {

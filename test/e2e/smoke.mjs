@@ -1,3 +1,4 @@
+// # TODO: split by concern
 // Drives the built app on scratch folders laid out like the editor's (agency/client/video, a Base
 // folder in the client), with test/stub-claude.sh standing in for claude. The left panel is one
 // panel: the open sessions on top (always in sight), then the clients, one line each; a client
@@ -10,7 +11,7 @@
 // folders, Claude settings or transcripts.
 
 import electronPath from 'electron'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron } from 'playwright-core'
@@ -50,6 +51,8 @@ const launch = async () => {
     env: {
       ...process.env,
       CLIENT_SESSIONS_HOME: home,
+      CLIENT_SESSIONS_CODEX_DIR: join(scratch, 'codex'),
+      CLIENT_SESSIONS_GROK_DIR: join(scratch, 'grok'),
       CLIENT_SESSIONS_CLAUDE_DIR: claudeDir,
       CLIENT_SESSIONS_CLAUDE: join(project, 'test', 'stub-claude.sh'),
       CLIENT_SESSIONS_SHELL: '/bin/sh',
@@ -63,7 +66,15 @@ const launch = async () => {
 }
 let { launched: app, page: win } = await launch()
 // The background host outlives the app: the test stops it at the end.
-const hostPid = async () => Number((await readFile(join(home, 'host.pid'), 'utf8').catch(() => '0')).trim())
+// (Each build of the host has a folder of its own under hosts/.)
+const hostPid = async () => {
+  const builds = await readdir(join(home, 'hosts')).catch(() => [])
+  for (const dir of [...builds.map((b) => join(home, 'hosts', b)), home]) {
+    const pid = Number((await readFile(join(dir, 'host.pid'), 'utf8').catch(() => '0')).trim())
+    if (pid > 0) return pid
+  }
+  return 0
+}
 const alive = (pid) => {
   try {
     process.kill(pid, 0)
@@ -157,8 +168,8 @@ try {
   check((await client('Wren (mesa)').locator('.client-dots .state-dot').count()) === 1, "the client's line shows a dot for its open session")
 
   await typeInTerminal('hello')
-  await until(async () => (await stateOf('Wren › Video 2', 'Intro animations')).includes('Needs you'), 'needs you')
-  check((await live('Wren › Video 2', 'Intro animations').innerText()).includes('Finished its turn'), 'after its turn its row says Needs you, and why')
+  await until(async () => (await stateOf('Wren › Video 2', 'Intro animations')).includes('To review'), 'to review')
+  check((await live('Wren › Video 2', 'Intro animations').innerText()).includes('Finished its turn'), 'after its turn its row says To review, and why')
   check((await openZone().getByRole('button', { name: '1 needs you' }).count()) === 1, 'and the heading says 1 needs you')
 
   // A second session in the same video, from the header: "New session 2" until its first prompt names it.
@@ -198,30 +209,76 @@ try {
   await until(async () => (await live('Wren › Video 2', 'Music fix scene 4').count()) === 1, 'renamed again')
   const names = JSON.parse(await readFile(join(home, 'names.json'), 'utf8')).names
   check(Object.values(names).includes('Music fix scene 4') && Object.values(names).includes('Intro animations'), 'names are kept in names.json')
-  check((await openZone().locator('.session-row').count()) === 2 && (await openZone().locator('.zone-count').innerText()) === '2', 'both sessions are listed at the top, in the order they were started')
+  check((await openZone().locator('.session-row').count()) === 2 && (await openZone().locator('.zone-count').innerText()) === '2', 'both sessions are listed at the top')
 
   // A permission question needs you; answering puts it back to work.
   await typeInTerminal('ask to run the render')
   await until(async () => (await live('Wren › Video 2', 'Music fix scene 4').innerText()).includes('needs your permission'), 'asks')
-  check((await openZone().getByRole('button', { name: '2 need you' }).count()) === 1, 'a permission question shows as Needs you with its question, and the heading counts both')
+  check((await openZone().getByRole('button', { name: '2 need you' }).count()) === 1, 'a permission question shows as Asks you with its question, and the heading counts it with the work to review')
+  check((await openZone().locator('.session-row').first().innerText()).includes('Music fix scene 4') && (await openZone().getByRole('group', { name: 'Asks you' }).locator('.session-row').count()) === 1 && (await openZone().getByRole('group', { name: 'To review' }).innerText()).includes('Intro animations'), 'the one that asks moves to the top, in its own group above the work to review')
   await win.screenshot({ path: join(shots, 'sessions.png') })
   await win.keyboard.type('1')
   await until(async () => (await stateOf('Wren › Video 2', 'Music fix scene 4')).includes('Working'), 'working again')
   check(true, 'answering it puts Claude back to work')
 
-  // The keys that switch sessions: ⌘1…⌘9, ⌃Tab and ⌃⇧Tab, ⌘J.
+  check((await openZone().getByRole('group', { name: 'Working' }).innerText()).includes('Music fix scene 4') && (await openZone().locator('.session-row').first().innerText()).includes('Music fix scene 4'), 'a session at work sits at the top, above the work to review')
+
+  // The keys that switch sessions: ⌘1…⌘9 and ⌃Tab / ⌃⇧Tab follow the list's order, ⌘J the ones that want you.
   await menu('session-1')
-  await until(async () => (await headName()) === 'Intro animations', '⌘1')
+  await until(async () => (await headName()) === 'Music fix scene 4', '⌘1')
   await menu('next-session')
-  await until(async () => (await headName()) === 'Music fix scene 4', '⌃Tab')
+  await until(async () => (await headName()) === 'Intro animations', '⌃Tab')
   await menu('next-session')
-  await until(async () => (await headName()) === 'Intro animations', '⌃Tab round the end')
+  await until(async () => (await headName()) === 'Music fix scene 4', '⌃Tab round the end')
   await menu('prev-session')
-  await until(async () => (await headName()) === 'Music fix scene 4', '⌃⇧Tab')
+  await until(async () => (await headName()) === 'Intro animations', '⌃⇧Tab')
+  await menu('session-1')
+  await until(async () => (await headName()) === 'Music fix scene 4', '⌘1 again')
   await menu('next-needs-you')
   await until(async () => (await headName()) === 'Intro animations', '⌘J')
-  check(true, '⌘1 shows the first session, ⌃Tab and ⌃⇧Tab step through them, ⌘J shows the next that needs you')
-  check((await live('Wren › Video 2', 'Intro animations').locator('.row-key').innerText()) === '⌘1', 'each row shows its key')
+  check(true, '⌘1 shows the first session, ⌃Tab and ⌃⇧Tab step through them, ⌘J shows the next that wants you')
+  check((await live('Wren › Video 2', 'Intro animations').locator('.row-key').innerText()) === '⌘2', 'each row shows its key')
+
+  // ⌘⌫ deletes the line being typed (were it not, the next prompt would not read "bg…").
+  await win.locator('.terminal-box').click()
+  await win.keyboard.type('zzz ')
+  await win.keyboard.press('Meta+Backspace')
+  // A turn that ends while a background agent still runs is not yours yet: it stays under Working.
+  await typeInTerminal('bg render it')
+  await until(async () => (await stateOf('Wren › Video 2', 'Intro animations')).includes('Waiting on an agent'), 'waiting on an agent')
+  check((await openZone().getByRole('group', { name: 'Working' }).locator('.session-row').count()) === 2, '⌘⌫ deletes the typed line; a turn that ends with a background agent running stays under Working')
+  check((await live('Wren › Video 2', 'Intro animations').innerText()).includes('Waiting for 1 background agent: Rendering the video') && (await openZone().getByRole('button', { name: /needs? you/ }).count()) === 0, 'its row says what it waits for, and nothing says it needs you')
+  check((await win.locator('.banner.is-waiting').innerText()).includes('carries on by itself'), 'and its page says it carries on by itself')
+  await typeInTerminal('report')
+  await until(async () => (await stateOf('Wren › Video 2', 'Intro animations')).includes('To review'), 'finished after the agent')
+  check((await live('Wren › Video 2', 'Intro animations').innerText()).includes('The render is done.'), 'once the agent reports back and Claude finishes, the row moves to To review with what Claude said')
+  // What Claude does shows in Activity as it starts, with the picture it opens; a question asks you.
+  await writeFile(join(wren2, 'frame.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))
+  await typeInTerminal('look at the takes')
+  await until(async () => (await stateOf('Wren › Video 2', 'Intro animations')).includes('Asks you'), 'asks a question')
+  check((await live('Wren › Video 2', 'Intro animations').innerText()).includes('Which one should I keep?') && (await win.locator('.banner.is-asks').innerText()).includes('Which one should I keep?'), 'a turn that ends on a question shows as Asks you, with the question')
+  const activity = win.getByRole('complementary', { name: 'Activity' })
+  check((await activity.locator('.step').count()) === 2 && (await activity.innerText()).includes('Reading frame.png') && (await activity.locator('.step.is-agent').innerText()).includes('Explore'), 'Activity lists each step as it starts, and marks a subagent\'s')
+  await until(async () => (await activity.locator('.step-picture img').count()) === 1, 'the picture')
+  check(true, 'and shows the picture Claude opened')
+  await win.screenshot({ path: join(shots, 'activity.png') })
+  await win.getByRole('button', { name: 'Activity', exact: true }).click()
+  check((await activity.count()) === 0, 'the Activity button hides the list')
+  await win.getByRole('button', { name: 'Activity', exact: true }).click()
+  await typeInTerminal('thanks')
+  await until(async () => (await stateOf('Wren › Video 2', 'Intro animations')).includes('To review'), 'back to review')
+  // Finished work you have looked at stops asking for you, once you go on to another session.
+  // (The test window never has the focus, so the test says when it counts as in front.)
+  const inFront = (on) => app.evaluate((_e, v) => void (globalThis.e2eInFront = v), on)
+  await inFront(true)
+  await live('Wren › Video 2', 'Music fix scene 4').click()
+  await live('Wren › Video 2', 'Intro animations').click()
+  await until(async () => (await headName()) === 'Intro animations', 'looking at it')
+  check((await stateOf('Wren › Video 2', 'Intro animations')).includes('To review'), 'while you read finished work, its row keeps its place under To review')
+  await live('Wren › Video 2', 'Music fix scene 4').click()
+  await until(async () => (await stateOf('Wren › Video 2', 'Intro animations')).includes('Done'), 'seen')
+  check((await openZone().getByRole('group', { name: 'Idle' }).innerText()).includes('Intro animations') && (await openZone().getByRole('button', { name: /needs? you/ }).count()) === 0, 'once you go on to another session it drops to Idle as Done, and no longer counts as needing you')
+  await inFront(false)
   await live('Wren › Video 2', 'Music fix scene 4').click()
 
   // Choose folders, at the bottom of the panel: tick what shows in the list, untick what doesn't.
@@ -323,10 +380,25 @@ try {
   check(true, 'with its name at once')
   check((await live('Jules › Video 1', 'Hype cut v1').count()) === 1 && (await past('Jules', 'Hype cut v1').count()) === 0, 'it moves from past to open')
 
-  // A session that ends offers Resume on its row; Close moves it back to past.
+  // Claude exits: the tab stays, as a plain terminal in the same folder.
+  await typeInTerminal('exit')
+  await until(async () => (await stateOf('Jules › Video 1', 'Hype cut v1')).includes('Terminal'), 'a terminal after Claude exits')
+  check((await win.getByRole('button', { name: 'Start Claude again' }).count()) === 1 && (await win.locator('.banner.is-shell').innerText()).includes('Claude has exited'), 'when Claude exits, the session becomes a terminal and says so')
+  await typeInTerminal('echo shell-$((20 + 3))')
+  await until(async () => (await terminalText()).includes('shell-23'), 'a command in the terminal')
+  check(true, 'commands typed there run in the folder')
+  await win.screenshot({ path: join(shots, 'terminal.png') })
+  // Start Claude again: the same conversation, in the same terminal, followed as before.
+  await win.getByRole('button', { name: 'Start Claude again' }).click()
+  await until(async () => (await stateOf('Jules › Video 1', 'Hype cut v1')).includes('Ready'), 'Claude started again')
+  check((await terminalText()).split(`session ${pastId} (resumed)`).length === 3, 'Start Claude again picks the conversation up in the same terminal')
+  check((await win.getByRole('button', { name: 'Start Claude again' }).count()) === 0, 'and the terminal line goes')
+  // Claude exits and so does the terminal: the session has ended, and offers Resume on its row.
+  await typeInTerminal('exit')
+  await until(async () => (await stateOf('Jules › Video 1', 'Hype cut v1')).includes('Terminal'), 'a terminal again')
   await typeInTerminal('exit')
   await live('Jules › Video 1', 'Hype cut v1').getByRole('button', { name: 'Resume', exact: true }).waitFor({ timeout: 8000 })
-  check((await win.getByRole('button', { name: 'Resume conversation' }).count()) === 1, 'when Claude ends, the header and its row offer Resume')
+  check((await win.getByRole('button', { name: 'Resume conversation' }).count()) === 1, 'when the terminal closes too, the header and its row offer Resume')
   await live('Jules › Video 1', 'Hype cut v1').getByRole('button', { name: 'Resume', exact: true }).click()
   await until(async () => (await stateOf('Jules › Video 1', 'Hype cut v1')).includes('Ready'), 'resumed again')
   check((await openZone().locator('.session-row', { hasText: 'Hype cut v1' }).count()) === 1, 'resuming it replaces the ended session')

@@ -1,5 +1,10 @@
 // What a session is called, and where its folder sits among your clients.
 
+/** Keep the legacy Claude keys while giving each additional account independent local names. */
+export function conversationKey({claudeId,profileId}: {readonly claudeId:string; readonly profileId?:string}): string {
+  return !profileId || profileId === 'claude' ? claudeId : profileId + ':' + claudeId
+}
+
 /** Your name, else Claude's title, else your first prompt, else "New session". */
 export function displayName(s: { readonly name: string | null; readonly title: string | null; readonly firstPrompt: string | null }): string {
   return s.name ?? s.title ?? s.firstPrompt ?? 'New session'
@@ -9,6 +14,13 @@ export function displayName(s: { readonly name: string | null; readonly title: s
 export function sessionName(s: { readonly name: string | null; readonly title: string | null; readonly firstPrompt: string | null; readonly seq: number }): string {
   const name = displayName(s)
   return name === 'New session' && s.seq > 1 ? `New session ${s.seq}` : name
+}
+
+/** What a notification says when a session starts wanting you: its question, or that it is done and what it said. */
+export function noticeOf(s: { readonly wait: string | null; readonly reason: string | null; readonly said?: string | null }): string {
+  if (s.wait === 'turn') return s.said ? `Done: ${s.said}` : (s.reason ?? 'Finished its turn')
+  if (s.wait === 'question') return s.said ?? s.reason ?? 'Asked you a question'
+  return s.reason ?? 'Needs you'
 }
 
 /** A typed name, tidied: one line, trimmed, at most 80 characters; empty means "automatic again". */

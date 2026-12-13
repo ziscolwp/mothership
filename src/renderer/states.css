@@ -1,0 +1,112 @@
+/* How a session's state looks wherever it shows: the dot, and the pill in the session header. */
+
+.state-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ended);
+  flex: none;
+}
+
+.state-dot.is-ready {
+  background: var(--ready);
+}
+
+.state-dot.is-working,
+.state-dot.is-waiting,
+.state-dot.is-starting {
+  background: none;
+  border: 2px solid var(--working);
+  border-right-color: transparent;
+  width: 10px;
+  height: 10px;
+  animation: spin 0.9s linear infinite;
+}
+
+/* Waiting on a background agent: still at work, but nothing to watch. */
+.state-dot.is-waiting {
+  opacity: 0.6;
+  animation-duration: 2.4s;
+}
+
+.state-dot.is-asks {
+  background: var(--needs);
+  box-shadow: 0 0 0 0 rgba(240, 168, 64, 0.6);
+  animation: pulse 1.6s ease-out infinite;
+}
+
+.state-dot.is-review {
+  background: var(--review);
+}
+
+/* Claude has exited and the tab is a plain terminal: a quiet square. */
+.state-dot.is-shell {
+  background: none;
+  border: 1.5px solid var(--ended);
+  border-radius: 2px;
+}
+
+/* Finished and looked at: a quiet ring. */
+.state-dot.is-done {
+  background: none;
+  border: 1.5px solid var(--ended);
+}
+
+/* A question you have read but not answered: the ring stays amber. */
+.state-dot.is-asked {
+  background: none;
+  border: 1.5px solid var(--needs);
+}
+
+.state-pill.is-asked {
+  color: var(--needs);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  70% {
+    box-shadow: 0 0 0 6px rgba(240, 168, 64, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(240, 168, 64, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .state-dot.is-working,
+  .state-dot.is-waiting,
+  .state-dot.is-starting,
+  .state-dot.is-asks {
+    animation: none;
+  }
+}
+
+.state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--card);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.state-pill.is-asks {
+  color: var(--needs);
+}
+
+.state-pill.is-review {
+  color: var(--review);
+}
+
+.state-pill.is-working,
+.state-pill.is-waiting {
+  color: var(--working);
+}

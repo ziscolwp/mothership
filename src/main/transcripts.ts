@@ -9,6 +9,25 @@ import type { HistoryEntry } from '../shared/types'
 const CHUNK = 512 * 1024
 /** How far in from each end the app looks before giving up. */
 const MAX_SCAN = 8 * 1024 * 1024
+/**
+ * How many transcripts History reads at once. Each can need up to 2 × MAX_SCAN of buffers and
+ * strings; reading all of them together (2 533 files on 2026-11-25) ran the app out of memory.
+ */
+const READ_LIMIT = 8
+
+/** `fn` over `items`, at most `limit` calls in flight, results in input order. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await fn(items[index] as T)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
+}
 
 async function readRange(path: string, start: number, length: number): Promise<string> {
   const file = await open(path, 'r')
@@ -97,7 +116,7 @@ export class History {
     // Forget transcripts that are gone (deleted), so the cache never outgrows the folder.
     const present = new Set(files)
     for (const path of this.cache.keys()) if (!present.has(path)) this.cache.delete(path)
-    const entries = await Promise.all(files.map((f) => this.read(f)))
+    const entries = await mapLimit(files, READ_LIMIT, (f) => this.read(f))
     return entries.filter((e): e is Omit<HistoryEntry, 'name'> => e !== null).sort((a, b) => b.lastAt - a.lastAt)
   }
 

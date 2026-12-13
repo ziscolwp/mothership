@@ -1,0 +1,27 @@
+.sign-in {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sign-in p {
+  margin: 0 0 12px;
+  line-height: 1.55;
+}
+
+.sign-in-terminal {
+  height: clamp(175px, 34vh, 288px);
+  overflow: hidden;
+  padding: 10px 8px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #19191b;
+  overflow-wrap: normal;
+}
+
+.sign-in-terminal:focus-within {
+  border-color: var(--accent);
+}
+
+.sign-in-terminal .xterm {
+  height: 100%;
+}

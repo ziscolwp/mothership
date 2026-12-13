@@ -1,24 +1,26 @@
-// The background host: owns every session's terminal, so sessions keep running when the app quits.
-// The app connects over host.sock; while no app is connected, "needs you" alerts go through
-// macOS's own notifications (osascript). It exits on its own once no session is open and no app
-// has been connected for a while.
+// A background host: owns the terminals of the sessions started on it, so they keep running when
+// the app quits. The app connects over host.sock; while no app is connected, "needs you" alerts go
+// through macOS's own notifications (osascript). It exits on its own once none of its sessions is
+// open and no app has been connected for a while.
 
 import { execFile } from 'node:child_process'
-import { rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import type { Server, Socket } from 'node:net'
 import { join } from 'node:path'
 import { projectLabel, seqKey } from '../shared/projects'
-import { sessionName } from '../shared/names'
+import { noticeOf, sessionName } from '../shared/names'
 import type { LiveSession, Project } from '../shared/types'
 import { EventInbox, writeHookFiles } from '../main/hooks'
 import { transcriptsDir } from '../main/paths'
 import { Sessions } from '../main/sessions'
 import { Store } from '../main/store'
 import type { HostEvent, Reply, Request } from './protocol'
-import { lineReader, PROTOCOL, socketPath } from './protocol'
+import { hostDir, lineReader, PROTOCOL, socketPath } from './protocol'
 
 export interface HostOptions {
+  /** The build of this host's code: its files go in a folder of their own. Left out: the app folder. */
+  readonly build?: string | null
   /** How long to stay up with no session open and no app connected. */
   readonly idleMs?: number
   /** Called when the host stops (after a shutdown or when idle). */
@@ -37,9 +39,15 @@ function systemNotify(title: string, subtitle: string, body: string): void {
 }
 
 export async function startHost(home: string, options: HostOptions = {}): Promise<RunningHost> {
+  const build = options.build ?? null
+  // The names and settings are the app's, shared by every host; the rest is this host's own.
+  const dir = hostDir(home, build)
+  await mkdir(dir, { recursive: true })
   const store = new Store(home)
   await store.load()
-  const hookFiles = await writeHookFiles(home)
+  const hookFiles = await writeHookFiles(dir)
+  // Pictures kept for the sessions of a host before this one (it crashed, or was stopped) belong to nothing now.
+  await rm(hookFiles.shots, { recursive: true, force: true })
   let projects: Project[] = []
   const sessions = new Sessions(hookFiles, store, transcriptsDir(), (folder) => seqKey(folder, projects))
   const inbox = new EventInbox(hookFiles.events, (e) => sessions.hook(e.tab, e.input))
@@ -52,23 +60,31 @@ export async function startHost(home: string, options: HostOptions = {}): Promis
   }
   sessions.on('changed', () => broadcast({ event: 'changed', sessions: sessions.list() }))
   sessions.on('data', (id, data, end) => broadcast({ event: 'data', id, data, end }))
+  sessions.on('step', (id, step) => broadcast({ event: 'step', id, step }))
   sessions.on('needsYou', (session: LiveSession) => {
     if (clients.size > 0) broadcast({ event: 'needsYou', session })
-    else systemNotify(projectLabel(session.cwd, projects, store.getRoots()), sessionName(session), session.reason ?? 'Needs you')
+    else systemNotify(projectLabel(session.cwd, projects, store.getRoots()), sessionName(session), noticeOf(session))
   })
 
   const answer = async (request: Request): Promise<unknown> => {
     switch (request.method) {
       case 'hello':
-        return { protocol: PROTOCOL, pid: process.pid, live: sessions.list().filter((s) => s.state !== 'ended').length, execPath: process.execPath }
+        return { protocol: PROTOCOL, pid: process.pid, live: sessions.list().filter((s) => s.state !== 'ended').length, execPath: process.execPath, ...(build === null ? {} : { build }) }
       case 'list':
         return sessions.list()
       case 'snapshot':
         return sessions.snapshot(request.id)
+      case 'steps':
+        return sessions.steps(request.id)
       case 'start':
         return sessions.start(request.request)
       case 'input':
         sessions.input(request.id, request.data)
+        return null
+      case 'chat':
+        return sessions.chat(request.id, request.thread, request.text, request.end)
+      case 'relaunch':
+        sessions.relaunch(request.id)
         return null
       case 'resize':
         sessions.resize(request.id, request.cols, request.rows)
@@ -125,16 +141,18 @@ export async function startHost(home: string, options: HostOptions = {}): Promis
     sessions.stopAll()
     for (const c of clients) c.destroy()
     await new Promise<void>((resolve) => server.close(() => resolve()))
-    await rm(socketPath(home), { force: true })
-    await rm(join(home, 'host.pid'), { force: true })
+    await rm(socketPath(dir), { force: true })
+    await rm(join(dir, 'host.pid'), { force: true })
+    // A build's folder holds nothing worth keeping once its host has gone.
+    if (build !== null) await rm(dir, { recursive: true, force: true })
     options.onExit?.()
   }
 
-  await rm(socketPath(home), { force: true })
+  await rm(socketPath(dir), { force: true })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
-    server.listen(socketPath(home), () => resolve())
+    server.listen(socketPath(dir), () => resolve())
   })
-  await writeFile(join(home, 'host.pid'), `${process.pid}\n`)
+  await writeFile(join(dir, 'host.pid'), `${process.pid}\n`)
   return { server, sessions, stop }
 }
